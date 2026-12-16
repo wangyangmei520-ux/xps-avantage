@@ -1,0 +1,4 @@
+interface:
+  display_name: "XPS 聚酰胺分峰与 Avantage"
+  short_description: "批量拟合聚酰胺 XPS，计算 HABD 并导出 Origin 图和 Avantage 工程"
+  default_prompt: "请用 $xps-avantage 分析这批 MPD–TMC 样品，按 N 400 eV 校准，联合拟合氮三峰和氧两峰，比较比例、计算 HABD，并导出 Origin 图和 Avantage 工程。"

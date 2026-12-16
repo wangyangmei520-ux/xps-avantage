@@ -1,0 +1,17 @@
+# Local Python environments and caches
+__pycache__/
+*.py[cod]
+.venv*/
+.ruff_cache/
+.pytest_cache/
+
+# Local spectra, projects and generated reports
+*.[Dd][Aa][Tt][Aa]/
+*.[Vv][Gg][Dd]
+*.[Vv][Gg][Pp]
+*.xls
+*.xlsx
+*.opju
+manifest.json
+outputs/
+results/
