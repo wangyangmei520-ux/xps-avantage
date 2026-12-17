@@ -21,7 +21,7 @@ description: 处理 Thermo Avantage 的聚酰胺膜 XPS。用户提到按以前�
 3. 从 `summary.csv` 筛选 `model=main`，按标签匹配，分别比较 N、O 谱内面积占比。按样品并列给出 NH₂、N–CONH、NH₃⁺、O–CONH、COOH，注明单位和编号。占比之差用百分点。若有元素定量，再计算各官能团的原子贡献。单组或跨组比较用 `scripts/compare.py` 输出并列表和可选的 Excel，命令见[运行与复现](references/run.md)。
 4. 已确认 MPD–TMC 时运行 `scripts/habd.py`。按[HABD 口径](references/habd.md)默认采用第三种方法（HTML 法），按 MPD–TMC 质量常数和 N、O 谱内比例计算 HABD。默认只报告 HTML 主值，其他两法仅作对照。主值不依赖元素定量。
 5. 按[Origin 出图](references/origin.md)调用 `scripts/plot_origin.py`，用独立空白 Origin 实例保存 OPJU、PNG、PDF。蓝绿橙纯色、四边宽 3、右上仅谱区名称。拟合线两端补到显示范围，延长段只用于绘图。
-6. 按[Avantage v2 导出](references/avantage.md)调用 `scripts/export_avantage.py`。交付完整 .vgp 和同名 .DATA 目录及独立的计算曲线 .VGD。包内空白布局无需用户旧工程作为模板。完整工程仍需当前样品的原始 .vgp 和相应数据。仅有 VGD 时使用独立曲线模式。
+6. 按[Avantage v2 导出](references/avantage.md)调用 `scripts/export_avantage.py`。交付完整 .vgp 和同名 .DATA 目录及独立的计算曲线 .VGD。包内空白布局无需用户旧工程作为模板。有兼容原始工程时沿用其全谱记录。没有原始 VGP 或数据空间顺序不兼容时，确认四条无后缀原谱来自同一测点且网格受支持，用 `--rebuild` 重建可编辑工程。重建的全谱记录仅供定位。仅需单条曲线或网格不支持时用 `--curves-only`。
 
 7. 交付 MPD–TMC 的整套分析或含 HABD 的工程时，在导出后用 `python scripts/bundle_habd.py 拟合目录 工程目录 新交付目录 --monomer MPD-TMC`，有指定定量表则追加 `--atomic 定量表.csv`。交付新 ZIP。脚本逐峰核对编号、面积、比例和峰位，把 `HABD汇总.csv` 和 HABD 子目录放在工程旁，保持 .vgp 不变。无元素定量时仍输出 HTML 主值，元素定量对照留空。材料未确认时说明 MPD–TMC 假设。
 

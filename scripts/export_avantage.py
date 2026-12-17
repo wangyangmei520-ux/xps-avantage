@@ -120,7 +120,9 @@ def titleinfo(b, new):
         num(b, section + 12 + 8 * j, "I") for j in range(n) if num(b, section + 8 + 8 * j, "I") == 2
     )
     i = section + rel
-    assert num(b, i, "I") == 31 and len(b) - (i + 8 + num(b, i + 4, "I") * 2) in range(4)
+    # Preserve non-terminal or non-Unicode titles without truncating subsequent properties.
+    if num(b, i, "I") != 31 or len(b) - (i + 8 + num(b, i + 4, "I") * 2) not in range(4):
+        return b
     v = (new + "\0").encode("utf-16le")
     end = b[: i + 4] + pack("I", len(v) // 2) + v
     end += b"\x00" * (-len(end) % 4)
@@ -131,11 +133,14 @@ def withid(a, old):
     new = uuid.uuid4()
     k = next(k for k in a if k.startswith("\x05Q5nw"))
     g = uuid.UUID(old).bytes_le
-    assert a[k].count(g) == 1
-    return "{" + str(new).upper() + "}", {k: a[k].replace(g, new.bytes_le)}
+    # A source GUID may also occur in other properties. Only edit the GUID field.
+    pos = fileguid(a, offset=True)
+    assert a[k][pos : pos + 16] == g
+    updated = a[k][:pos] + new.bytes_le + a[k][pos + 16 :]
+    return "{" + str(new).upper() + "}", {k: updated}
 
 
-def fileguid(a):
+def fileguid(a, *, offset=False):
     prop = next(v for k, v in a.items() if k.startswith("\x05Q5nw"))
     s = prop[num(prop, 44, "I") :]
     refs = dict(st.unpack_from("<II", s, 8 + 8 * i) for i in range(num(s, 4, "I")))
@@ -148,6 +153,8 @@ def fileguid(a):
         if name == "GUID" and idx in refs:
             k = refs[idx]
             assert num(s, k, "I") == 72
+            if offset:
+                return len(prop) - len(s) + k + 4
             return "{" + str(uuid.UUID(bytes_le=s[k + 4 : k + 20])).upper() + "}"
     raise ValueError("没有找到数据文件 GUID")
 
@@ -217,23 +224,58 @@ def curves(dest, docname, sp, calpath, d, j, pars):
         assert np.max(abs(xx - mat[:, 0])) < 1e-6 and np.max(abs(yy / tsec - mat[:, idx])) < 1e-7
 
 
-def make_project(src, dst, nm, d, j, shift, suffix, pars, times):
+def survey_layout(path):
+    """Populate both survey slots from this sample. These markers are not a quantification."""
+    x, y, md = readspec(path)
+    if not np.allclose(np.diff(x), -1.0):
+        raise ValueError("全谱定位需 1 eV 步长，请检查能量轴")
+    windows = {"C1s": (277, 295), "O1s": (526, 541), "N1s": (393, 407)}
+    rows = splitobjs(srcformat["Peaks/Contents"])
+    backgrounds = bytearray(srcformat["Backgrounds/Contents"])
+    for i in range(6):
+        name = recname(rows[i])
+        low, high = windows[name]
+        use = (x >= low) & (x <= high)
+        xx, yy = x[use], y[use]
+        if len(xx) < high - low:
+            raise ValueError(f"{name} 定位窗口未被全谱覆盖")
+        net = yy - np.linspace(yy[:2].mean(), yy[-2:].mean(), len(xx))
+        peak = int(net.argmax())
+        height = net[peak]
+        area = net.sum() / exposure(md)
+        if height <= 0 or area <= 0 or not 0 < peak < len(xx) - 1:
+            raise ValueError(f"{name} 无法在全谱窗口内部定位，请核对谱轴或用 --curves-only")
+        half = np.flatnonzero(net >= height / 2)
+        width = float(half[-1] - half[0] + 1)
+        marker = pack("4d", 1486.68 - xx[peak], height, width, area)
+        rows[i] = rows[i][:-48] + marker + rows[i][-16:]
+        st.pack_into("<dd", backgrounds, 29 + 38 * i, 1486.68 - xx[0], 1486.68 - xx[-1])
+    return {
+        "Peaks/Contents": objarray("Peaks", rows),
+        "Peaks/XRefs": srcformat["Peaks/XRefs"],
+        "Backgrounds/Contents": bytes(backgrounds),
+    }
+
+
+def make_project(src, dst, nm, d, j, shift, suffix, pars, times, rebuild=False):
     out = dst / (nm + ".vgp")
-    source = src.with_suffix(".vgp")
-    if not source.is_file():
-        raise FileNotFoundError(
-            f"完整 VGP 需要同一测点的原始工程 {source}，仅导出独立曲线可用 --curves-only"
-        )
-    with tempfile.TemporaryDirectory() as tmp:
-        local = Path(tmp) / "input.vgp"
-        shutil.copyfile(source, local)
-        raw = streams(local)
-    paths0 = dslist(raw)
     stems = ["C1s Scan", "N1s Scan", "O1s Scan", "XPS Survey"]
     expected = [name + tail + ".VGD" for tail in ["", "_0"] for name in stems]
-    assert [Path(s).name for s in paths0[::2]] == expected, (
-        "仅支持已核对的 8 条数据空间顺序，其他布局请用 --curves-only"
-    )
+    if rebuild:
+        if suffix:
+            raise ValueError("--rebuild 仅适用于无后缀原测谱，不自动更换已选择的版本")
+        raw = survey_layout(src / "XPS Survey.VGD")
+    else:
+        source = src.with_suffix(".vgp")
+        if not source.is_file():
+            raise FileNotFoundError(f"找不到 {source}，四条原测谱可用 --rebuild，独立曲线用 --curves-only")
+        with tempfile.TemporaryDirectory() as tmp:
+            local = Path(tmp) / "input.vgp"
+            shutil.copyfile(source, local)
+            raw = streams(local)
+        paths0 = dslist(raw)
+        if [Path(s).name for s in paths0[::2]] != expected:
+            raise ValueError("数据空间顺序不兼容，四条原测谱可用 --rebuild，独立曲线用 --curves-only")
     ds = srcformat["Data Spaces/Contents"]
     assert len(nm) == 12
     ds = ds.replace("Data Grid 10".encode("utf-16le"), nm.encode("utf-16le"))
@@ -244,7 +286,7 @@ def make_project(src, dst, nm, d, j, shift, suffix, pars, times):
         target.parent.mkdir(exist_ok=True)
         index = i % 4 + (4 if i >= 4 and suffix else 0)
         inp = src / expected[index]
-        if fileguid(cfb(inp)) != paths0[2 * index + 1]:
+        if not rebuild and fileguid(cfb(inp)) != paths0[2 * index + 1]:
             raise ValueError(f"{inp} 与原工程的 GUID 不匹配")
         if i < 4:
             shutil.copyfile(inp, target)
@@ -331,7 +373,9 @@ def records(table):
         return list(csv.DictReader(f))
 
 
-def export(d, out, tag="N400", first=1, only=False):
+def export(d, out, tag="N400", first=1, only=False, rebuild=False):
+    if only and rebuild:
+        raise ValueError("请选择工程重建或独立曲线模式之一")
     doc = json.loads((d / "manifest.json").read_text(encoding="utf-8-sig"))
     if doc.get("status") != "verified" or doc.get("schema") != 2:
         raise ValueError("请先运行 analyze.py 完成数值核验")
@@ -374,7 +418,8 @@ def export(d, out, tag="N400", first=1, only=False):
             times[sp] = exposure(props)
             if not only:
                 expected = {"C1s": 191, "N1s": 181, "O1s": 201, "Survey": 1361}[sp]
-                if len(y) != expected or (sp != "Survey" and not np.allclose(np.diff(x), -0.1)):
+                sizes = (191, 231) if rebuild and sp == "C1s" else (expected,)
+                if len(y) not in sizes or (sp != "Survey" and not np.allclose(np.diff(x), -0.1)):
                     raise ValueError(f"{inp} 与当前原生模板采集网格不同，可改用 --curves-only")
             provenance.append([nm, j, item["point"], sp, fname, meta["sha256"], shift])
         if only:
@@ -386,7 +431,7 @@ def export(d, out, tag="N400", first=1, only=False):
         else:
             if set(times) != {"C1s", "N1s", "O1s", "Survey"}:
                 raise ValueError(f"{src} 缺少完整工程用谱，请使用 --curves-only")
-            project = make_project(src, out, nm, d, j, shift, suffix, pars, times)
+            project = make_project(src, out, nm, d, j, shift, suffix, pars, times, rebuild=rebuild)
             streams2 = streams(project)
             assert all(len(streams2[k]) == len(v) for k, v in srcformat.items())
             peaks = splitobjs(streams2["Peaks/Contents"])
@@ -450,7 +495,9 @@ def export(d, out, tag="N400", first=1, only=False):
         + "N1s、N1s Scan A、N1s Scan B 依次为酰胺氮、NH3+、NH2。O1s、O1s Scan A 依次为酰胺氧、COOH。\\n"
         + "N 各峰宽参数固定到主拟合值，O 峰宽可调。重算背景或重新拟合可能改变结果。\\n"
     )
-    note += "Curves 中单条 CALC 曲线仅覆盖拟合窗口。Fit_total 含背景，Shirley 是背景，net 是净峰。请勿作为独立实测数据使用。\\n数据来源及峰表见 Sources.csv 和 Peak_parameters.csv。"
+    if rebuild:
+        note += "本工程由四条实测谱重建。全谱 C、O、N 记录仅供定位，不用于元素定量或 HABD 计算。\n"
+    note += "Curves 内为计算曲线，仅覆盖拟合窗口。部分文件保留采集标题，请按文件名辨认。Fit_total 含背景，Shirley 是背景，net 是净峰。请勿作为独立实测数据使用。\\n数据来源及峰表见 Sources.csv 和 Peak_parameters.csv。"
     (out / "使用说明.txt").write_text(note.replace("\\n", "\n"), encoding="utf-8-sig")
     with zipfile.ZipFile(target, "x", compression=zipfile.ZIP_DEFLATED) as z:
         for f in sorted(out.rglob("*")):
@@ -476,6 +523,8 @@ if __name__ == "__main__":
     ap.add_argument("output", type=Path)
     ap.add_argument("--tag", default="N400")
     ap.add_argument("--first-id", type=int, default=1)
-    ap.add_argument("--curves-only", action="store_true")
+    mode = ap.add_mutually_exclusive_group()
+    mode.add_argument("--curves-only", action="store_true")
+    mode.add_argument("--rebuild", action="store_true", help="从四条无后缀 VGD 重建工程，无需原始 VGP")
     args = ap.parse_args()
-    export(args.analysis.resolve(), args.output.resolve(), args.tag, args.first_id, args.curves_only)
+    export(args.analysis.resolve(), args.output.resolve(), args.tag, args.first_id, args.curves_only, args.rebuild)

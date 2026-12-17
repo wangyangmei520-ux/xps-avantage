@@ -46,6 +46,17 @@ python -B scripts/analyze.py "D:/Work/Fit" "D:/XPS/Batch/1.DATA" "D:/XPS/Batch/2
 | 拟合边界、峰形、质量检查 | [拟合约定](references/fitting.md) · 其他材料须重新核对峰归属 |
 | 计算调和酰胺键密度 | [HABD 计算](references/habd.md) · 仅用于确认的 MPD–TMC 体系 |
 | 绘图并导出 OPJU、PNG、PDF | [Origin 出图](references/origin.md) · 完整出图需要 Windows 和 Origin |
-| 导出可编辑工程或独立曲线 | [Avantage 导出](references/avantage.md) · 需要 Windows 和 pywin32，完整工程还需要兼容的原始 VGP 与 DATA 目录 |
+| 导出可编辑工程或独立曲线 | [Avantage 导出](references/avantage.md) · 需要 Windows 和 pywin32，支持用四条原测 VGD 重建工程 |
 
 完整的技能操作流程见 [SKILL.md](SKILL.md)。仓库不含实测谱和分析结果。分析清单 `manifest.json` 会记录本地样品路径，分享结果前请检查文件内容。
+
+## 从四条原谱重建可编辑工程
+
+如果没有原始 VGP，或者原工程的数据空间顺序不兼容，可在完成拟合后使用 `--rebuild`。每个样品需要同一测点的 `C1s Scan.VGD`、`N1s Scan.VGD`、`O1s Scan.VGD` 和 `XPS Survey.VGD`。先确认该材料适用氮三峰、氧两峰模型。
+
+```powershell
+python -m pip install pywin32
+python -B scripts/export_avantage.py "D:/Work/Fit" "D:/Work/Rebuilt" --rebuild
+```
+
+完整解压输出 ZIP。将 `.vgp` 与同名 `.DATA` 文件夹放在一起，在 Avantage 中打开工程，检查 Peak Fit 的 N 三峰和 O 两峰。重建的全谱记录仅供定位，不能代替元素定量。支持的网格与检查步骤见[导出说明](references/avantage.md)。
